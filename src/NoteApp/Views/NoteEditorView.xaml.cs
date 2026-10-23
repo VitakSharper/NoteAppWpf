@@ -763,14 +763,44 @@ public partial class NoteEditorView : UserControl
 
         ScheduleLinkify(rtb);
 
-        if (!Clipboard.ContainsImage())
-            return;
+        if (ClipboardData() is { } data && PasteImages(rtb, ClipboardImages.From(data)))
+            e.Handled = true;
+    }
 
-        var bitmapSource = Clipboard.GetImage();
-        if (bitmapSource is null) return;
+    // Another program holding the clipboard open: no images, the RichTextBox's own paste goes on.
+    private static IDataObject? ClipboardData()
+    {
+        try
+        {
+            return Clipboard.GetDataObject();
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            return null;
+        }
+    }
 
-        InsertImageAtCaret(rtb, bitmapSource);
-        e.Handled = true;
+    // In order at the caret, over the selection, as one undo step. false when there are none.
+    internal static bool PasteImages(RichTextBox rtb, IReadOnlyList<BitmapSource> images)
+    {
+        if (images.Count == 0)
+            return false;
+
+        rtb.BeginChange();
+        try
+        {
+            if (!rtb.Selection.IsEmpty)
+                rtb.Selection.Text = string.Empty;
+
+            foreach (var image in images)
+                InsertImageAtCaret(rtb, image);
+        }
+        finally
+        {
+            rtb.EndChange();
+        }
+
+        return true;
     }
 
     private void OnInsertImage(object sender, RoutedEventArgs e)
