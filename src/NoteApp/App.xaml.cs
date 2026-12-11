@@ -34,8 +34,6 @@ public partial class App : Application
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
 
-        QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
-
         // BaseDirectory, not the current directory: the latter depends on how the
         // exe was launched (shortcut, terminal, double-click) and appsettings.json
         // sits next to the binary. In the published build that binary is a

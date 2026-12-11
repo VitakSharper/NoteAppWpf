@@ -11,6 +11,20 @@ namespace NoteApp.Services;
 // renders data and has no WPF dependency.
 public static class PdfExportService
 {
+    // By name, as QuestPDF wants it since 2026.9 (its Fonts constants are obsolete); the same
+    // family as the editor's inline code and the Word export.
+    private const string CodeFont = "Consolas";
+
+    // Whoever renders first (the app, a test) gets the same settings. Since QuestPDF 2026.9 only
+    // the bundled Lato is used unless system fonts are allowed, and a missing family stops the
+    // document: every code block failed to export. The PDF is made on the user's own Windows,
+    // whose fonts are the ones the editor shows.
+    static PdfExportService()
+    {
+        QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+        QuestPDF.Settings.UseSystemFonts = true;
+    }
+
     public static void Export(string noteTitle, IReadOnlyList<ExportBlock> blocks, string outputPath)
     {
         var elements = RichTextDocument.Extract(blocks);
@@ -91,7 +105,7 @@ public static class PdfExportService
                 case DocCode code:
                     column.Item().Background(Colors.Grey.Lighten4).Padding(6)
                         .Text(code.Text.ReplaceLineEndings("\n").Replace("\t", "    "))
-                        .FontFamily(Fonts.Consolas).FontSize(10);
+                        .FontFamily(CodeFont).FontSize(10);
                     break;
 
                 case DocLink link:
@@ -208,7 +222,7 @@ public static class PdfExportService
                         if (t.IsUnderline) span.Underline();
                         if (t.IsStrike) span.Strikethrough();
                         if (t.IsHighlight) span.BackgroundColor(Colors.Yellow.Lighten3);
-                        if (t.IsCode) span.FontFamily(Fonts.Consolas);
+                        if (t.IsCode) span.FontFamily(CodeFont);
                         break;
 
                     case DocLineBreak:

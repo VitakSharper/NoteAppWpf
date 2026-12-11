@@ -22,7 +22,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       # v1.2.0 -> 1.2.0; a manual run has no tag and builds 0.0.0-dev.
       - name: Version from the tag

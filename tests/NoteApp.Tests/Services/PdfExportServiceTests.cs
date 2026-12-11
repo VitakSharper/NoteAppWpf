@@ -10,9 +10,6 @@ namespace NoteApp.Tests.Services;
 // cheapest useful test is that each element kind renders at all — links included.
 public class PdfExportServiceTests
 {
-    static PdfExportServiceTests() =>
-        QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
-
     [Fact]
     public void Renders_every_element_kind_with_their_links()
     {
