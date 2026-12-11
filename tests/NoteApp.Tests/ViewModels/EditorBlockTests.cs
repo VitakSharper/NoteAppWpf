@@ -59,6 +59,39 @@ public class EditorBlockTests : IDisposable
         Assert.Equal(expected, vm.Blocks.Select(x => x.LinkUrlText));
     }
 
+    // A file another program holds open: said in the editor, the block keeps what it had.
+    [Fact]
+    public void A_locked_file_does_not_replace_the_attachment()
+    {
+        var vm = Editor();
+        vm.AddFileBlocks([File("kept.txt", [1])]);
+        var locked = File("locked.xlsx", [2, 3]);
+
+        using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+            vm.ReplaceFile(vm.Blocks[0], locked);
+
+        Assert.Equal("kept.txt", vm.Blocks[0].FileName);
+        Assert.Equal([1], vm.Blocks[0].FileData);
+        Assert.Contains("locked.xlsx", vm.ErrorMessage);
+    }
+
+    [Fact]
+    public void Saving_an_attachment_over_a_locked_file_reports_it()
+    {
+        var vm = Editor();
+        vm.AddFileBlocks([File("doc.pdf", [1, 2])]);
+        var target = File("target.pdf", [9]);
+
+        bool written;
+        using (new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.None))
+            written = vm.WriteFile(vm.Blocks[0], target);
+
+        Assert.False(written);
+        Assert.Contains("target.pdf", vm.ErrorMessage);
+        Assert.True(vm.WriteFile(vm.Blocks[0], target));
+        Assert.Equal([1, 2], System.IO.File.ReadAllBytes(target));
+    }
+
     private string File(string name, byte[] bytes)
     {
         Directory.CreateDirectory(_folder);

@@ -7,7 +7,8 @@ public partial class PasswordDialog : Window
     public string Password => PasswordBox.Password;
     public bool IsSetMode { get; }
 
-    public PasswordDialog(bool isSetMode)
+    // title / prompt replace the default wording (changing a password, a version's old one).
+    public PasswordDialog(bool isSetMode, string? title = null, string? prompt = null)
     {
         InitializeComponent();
         IsSetMode = isSetMode;
@@ -21,6 +22,11 @@ public partial class PasswordDialog : Window
         {
             ConfirmPasswordBox.Visibility = Visibility.Collapsed;
         }
+
+        if (title is not null)
+            TitleText.Text = title;
+        if (prompt is not null)
+            PromptText.Text = prompt;
     }
 
     private void OnOk(object sender, RoutedEventArgs e)

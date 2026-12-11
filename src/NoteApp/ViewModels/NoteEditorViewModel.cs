@@ -266,20 +266,28 @@ public partial class NoteEditorViewModel : ObservableObject
     {
         SnapshotRequested?.Invoke();
 
-        var blocks = Blocks.Select(b => b.BlockType switch
+        var blocks = Blocks.Select(b => (b.BlockType switch
         {
             BlockType.Text => new DraftBlock(BlockType.Text, RichText: b.RichTextContent, PlainText: b.PlainTextContent),
             BlockType.Link => new DraftBlock(BlockType.Link, LinkUrl: b.LinkUrlText, LinkDescription: b.LinkDescription),
+            BlockType.File when IsStoredFile(b) => new DraftBlock(BlockType.File, FileName: b.FileName, FileExtension: b.FileExtension, FileFromNote: true),
             BlockType.File => new DraftBlock(BlockType.File, FileName: b.FileName, FileExtension: b.FileExtension, FileData: b.FileData),
             // Never reached while CanKeepDraft holds, and even then: never the password.
             BlockType.Secret => new DraftBlock(BlockType.Secret, SecretLabel: b.SecretLabel, SecretUserName: b.SecretUserName, SecretUrl: b.SecretUrl),
             BlockType.Code => new DraftBlock(BlockType.Code, PlainText: b.CodeText),
             _ => new DraftBlock(BlockType.Checklist,
                 Items: b.ChecklistItems.Select(i => DraftChecklistItem.From(i.Text, i.State, i.Due, i.Note)).ToList())
-        }).ToList();
+        }) with { BlockId = b.Id }).ToList();
 
         return new NoteDraft(DraftKey, EditedNoteId?.Value, Title, blocks, SelectedTags.Select(t => t.Id).ToList(), DateTime.Now);
     }
+
+    // The attachment as the stored note has it: a draft need not carry its bytes.
+    private bool IsStoredFile(BlockViewModel block) => StoredFile(block.Id) is { } stored
+        && (ReferenceEquals(stored.Data, block.FileData) || stored.Data.AsSpan().SequenceEqual(block.FileData));
+
+    private NoteBlock.File? StoredFile(Guid? blockId) =>
+        _existingNote?.Blocks.OfType<NoteBlock.File>().FirstOrDefault(f => f.Id == blockId);
 
     // Replaces what the editor holds with the draft; the note is then modified, as it was
     // when the draft was written. Tags that no longer exist are dropped.
@@ -293,10 +301,26 @@ public partial class NoteEditorViewModel : ObservableObject
         while (Blocks.Count > 0)
             Blocks.RemoveAt(Blocks.Count - 1);
 
+        // Into its own note, the blocks keep their ids (and a file kept by reference finds its
+        // bytes there); into a new note — its note gone — they get new ones.
+        var ownNote = draft.NoteId is { } noteId && noteId == EditedNoteId?.Value;
+        var lostFiles = new List<string>();
         foreach (var block in draft.Blocks)
         {
+            var fileData = block.FileData;
+            if (block.Type == BlockType.File && fileData is null && block.FileFromNote)
+            {
+                fileData = ownNote ? StoredFile(block.BlockId)?.Data : null;
+                if (fileData is null)
+                {
+                    lostFiles.Add(block.FileName ?? "a file");
+                    continue;
+                }
+            }
+
             var vm = new BlockViewModel
             {
+                Id = ownNote && block.BlockId is { } blockId ? blockId : Guid.NewGuid(),
                 BlockType = block.Type,
                 RichTextContent = block.RichText ?? string.Empty,
                 PlainTextContent = block.PlainText ?? string.Empty,
@@ -304,8 +328,8 @@ public partial class NoteEditorViewModel : ObservableObject
                 LinkDescription = block.LinkDescription ?? string.Empty,
                 FileName = block.FileName ?? string.Empty,
                 FileExtension = block.FileExtension ?? string.Empty,
-                FileData = block.FileData ?? [],
-                FileSize = block.FileData?.LongLength ?? 0,
+                FileData = fileData ?? [],
+                FileSize = fileData?.LongLength ?? 0,
                 SecretLabel = block.SecretLabel ?? string.Empty,
                 SecretUserName = block.SecretUserName ?? string.Empty,
                 SecretUrl = block.SecretUrl ?? string.Empty,
@@ -323,6 +347,9 @@ public partial class NoteEditorViewModel : ObservableObject
 
         SelectedBlock = Blocks.FirstOrDefault();
         MarkDirty();
+
+        if (lostFiles.Count > 0)
+            ShowMessage?.Invoke($"Not restored (the note that held them is gone): {string.Join(", ", lostFiles)}");
     }
 
     private bool _isDirty;
@@ -339,7 +366,16 @@ public partial class NoteEditorViewModel : ObservableObject
     // The rich text lives in the view's RichTextBox and only reaches the block on
     // LostFocus or right before a save — far too late to guard the exits, so the view
     // reports its edits here as they happen.
-    public void MarkDirty() => IsDirty = true;
+    public void MarkDirty()
+    {
+        _edits++;
+        IsDirty = true;
+    }
+
+    // Every MarkDirty counts, and a save remembers the count it captured: an edit made while
+    // the save was on its way to the database is not in it, so the note stays modified.
+    private long _edits;
+    private long? _editsCaptured; // set while a save runs
 
     public void RefreshAfterSave(Note savedNote)
     {
@@ -348,7 +384,8 @@ public partial class NoteEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(EditorTitle));
         OnPropertyChanged(nameof(HasHistory));
         OnPropertyChanged(nameof(CanRemind));
-        IsDirty = false;
+        OnPropertyChanged(nameof(CanChangePassword));
+        IsDirty = _editsCaptured is { } captured && _edits != captured;
         SavedLabel = NoteStatus.SavedLabel(savedNote.UpdatedAt, DateTime.Now);
     }
 
@@ -624,9 +661,75 @@ public partial class NoteEditorViewModel : ObservableObject
             });
     }
 
-    // An encrypted note's versions open with the password the editor holds.
-    public Task<Result<NoteVersionContent, AppError>> OpenVersionAsync(Guid versionId) =>
-        _noteService.OpenVersionAsync(versionId, _password);
+    // An encrypted note's versions open with the password the editor holds, or with one it held
+    // earlier in this session (a version saved before the password was changed).
+    public async Task<Result<NoteVersionContent, AppError>> OpenVersionAsync(Guid versionId)
+    {
+        var result = await _noteService.OpenVersionAsync(versionId, _password);
+        foreach (var older in _olderPasswords)
+        {
+            if (result.IsSuccess)
+                break;
+            result = await _noteService.OpenVersionAsync(versionId, older);
+        }
+
+        return result;
+    }
+
+    // A version saved under a password the editor does not know (the version window asks for it).
+    // One that opens it is remembered for the other versions of the session.
+    public async Task<Result<NoteVersionContent, AppError>> OpenVersionAsync(Guid versionId, string password)
+    {
+        var result = await _noteService.OpenVersionAsync(versionId, password);
+        if (result.IsSuccess && password != _password && !_olderPasswords.Contains(password))
+            _olderPasswords.Add(password);
+        return result;
+    }
+
+    // --- The password of an encrypted note ---
+
+    private readonly List<string> _olderPasswords = [];
+
+    // A stored encrypted note, opened with its password: the ⋮ menu can change it.
+    public bool CanChangePassword => _existingNote is { IsEncrypted: true } && IsEncrypted && _password is not null;
+
+    // The view asks for the new password (twice, like the first one).
+    public event Func<string?>? NewPasswordRequested;
+
+    // The note is saved at once under the new password — with whatever else was being edited —
+    // so that the change is never only in memory. The state it replaces stays in the history,
+    // readable with the old password. A save that fails keeps the old password.
+    [RelayCommand]
+    private async Task ChangePassword()
+    {
+        if (!CanChangePassword || NewPasswordRequested?.Invoke() is not { } newPassword)
+            return;
+
+        var oldPassword = _password!;
+        if (newPassword == oldPassword)
+        {
+            ShowMessage?.Invoke("That is already the note's password.");
+            return;
+        }
+
+        _password = newPassword;
+        MarkDirty();
+        await SaveCommand.ExecuteAsync(null);
+
+        if (IsSaveFailed)
+        {
+            _password = oldPassword;
+            ErrorMessage = $"The password was not changed: {ErrorMessage}";
+            return;
+        }
+
+        if (!_olderPasswords.Contains(oldPassword))
+            _olderPasswords.Add(oldPassword);
+        ShowMessage?.Invoke("Password changed. Earlier versions keep the password they were saved with.");
+    }
+
+    // The last save stopped on an error (validation, password, database).
+    private bool IsSaveFailed => !string.IsNullOrEmpty(ErrorMessage);
 
     // The version replaces what the editor holds — title and blocks, the tags stay — and the
     // note is modified: saving makes it the current state (and keeps this one as a version).
@@ -916,12 +1019,28 @@ public partial class NoteEditorViewModel : ObservableObject
         };
 
         if (dialog.ShowDialog() == true)
+            ReplaceFile(block, dialog.FileName);
+    }
+
+    // A file another program holds open (Excel, a running download) is reported, not thrown at
+    // the crash handler; the block keeps the file it had.
+    public void ReplaceFile(BlockViewModel block, string path)
+    {
+        byte[] data;
+        try
         {
-            block.FileData = File.ReadAllBytes(dialog.FileName);
-            block.FileName = Path.GetFileName(dialog.FileName);
-            block.FileExtension = Path.GetExtension(dialog.FileName);
-            block.FileSize = block.FileData.LongLength;
+            data = File.ReadAllBytes(path);
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ErrorMessage = $"Could not read {Path.GetFileName(path)}: {ex.Message}";
+            return;
+        }
+
+        block.FileData = data;
+        block.FileName = Path.GetFileName(path);
+        block.FileExtension = Path.GetExtension(path);
+        block.FileSize = data.LongLength;
     }
 
     [RelayCommand]
@@ -937,19 +1056,70 @@ public partial class NoteEditorViewModel : ObservableObject
         };
 
         if (dialog.ShowDialog() == true)
+            WriteFile(block, dialog.FileName);
+    }
+
+    // A read-only folder, a file open elsewhere: said in the editor rather than by the crash handler.
+    public bool WriteFile(BlockViewModel block, string path)
+    {
+        try
         {
-            File.WriteAllBytes(dialog.FileName, block.FileData);
+            File.WriteAllBytes(path, block.FileData);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ErrorMessage = $"Could not save {Path.GetFileName(path)}: {ex.Message}";
+            return false;
         }
     }
 
+    // One save at a time. A second request — the Save button then Ctrl+S, the leave guard
+    // while a save runs — waits for it, then saves what changed since, if anything: two saves
+    // of a new note running side by side would create it twice.
+    private Task? _runningSave;
+
     [RelayCommand]
     private async Task Save()
+    {
+        var waited = false;
+        while (_runningSave is { IsCompleted: false } running)
+        {
+            waited = true;
+            await running;
+        }
+
+        // A stored note with nothing changed is not written: no version identical to the
+        // current state (ten reflex Ctrl+S would push the real history out), and the note
+        // keeps its place in the "Updated" order.
+        if (IsEditing && !IsDirty)
+        {
+            if (!waited)
+                ShowMessage?.Invoke("No changes to save.");
+            return;
+        }
+
+        var save = SaveOnceAsync();
+        _runningSave = save;
+        try
+        {
+            await save;
+        }
+        finally
+        {
+            if (ReferenceEquals(_runningSave, save))
+                _runningSave = null;
+        }
+    }
+
+    private async Task SaveOnceAsync()
     {
         ErrorMessage = string.Empty;
         IsSaving = true;
 
         // Ask the view to sync all RichTextBox content before saving
         SyncAllBlocksRequested?.Invoke();
+        _editsCaptured = _edits;
 
         try
         {
@@ -1012,6 +1182,7 @@ public partial class NoteEditorViewModel : ObservableObject
         finally
         {
             IsSaving = false;
+            _editsCaptured = null;
         }
     }
 

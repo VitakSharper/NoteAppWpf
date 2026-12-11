@@ -32,7 +32,13 @@ public sealed record DraftBlock(
     // password stays out.
     string? SecretLabel = null,
     string? SecretUserName = null,
-    string? SecretUrl = null);
+    string? SecretUrl = null,
+    // The block's id, so a draft restored into its own note keeps its blocks' identities.
+    Guid? BlockId = null,
+    // A file block whose bytes are the stored note's (same block, same bytes): written without
+    // FileData, taken back from the note on restore. A draft is written every 20 s while the note
+    // is modified — re-encoding a large attachment each time froze the editor.
+    bool FileFromNote = false);
 
 // The unsaved state of the open editor. Key is the note's id, or an id of its own for a
 // note never saved; NoteId is null for the latter.

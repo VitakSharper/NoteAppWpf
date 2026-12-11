@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using NoteApp.Domain.Functional;
 using NoteApp.Domain.Models;
 using NoteApp.Services;
 using NoteApp.Services.Export;
@@ -53,6 +54,12 @@ public partial class VersionHistoryWindow : Window
         if (ticket != _loading)
             return;
 
+        Show(row, result);
+    }
+
+    private void Show(Row row, Result<NoteVersionContent, AppError> result)
+    {
+        OtherPasswordButton.Visibility = result.IsSuccess || !row.Version.IsEncrypted ? Visibility.Collapsed : Visibility.Visible;
         result.Match(
             success: content =>
             {
@@ -69,6 +76,24 @@ public partial class VersionHistoryWindow : Window
                 PreviewError.Text = error.Message;
                 PreviewError.Visibility = Visibility.Visible;
             });
+    }
+
+    // A version saved under the note's earlier password: asked for here, remembered by the
+    // editor for the other versions until the note is closed.
+    private async void OnOtherPassword(object sender, RoutedEventArgs e)
+    {
+        if (Versions.SelectedItem is not Row row)
+            return;
+
+        var dialog = new PasswordDialog(isSetMode: false, "Version Password",
+            "Enter the password the note had when this version was saved.") { Owner = this };
+        if (dialog.ShowDialog() != true)
+            return;
+
+        var ticket = ++_loading;
+        var result = await _editor.OpenVersionAsync(row.Version.Id, dialog.Password);
+        if (ticket == _loading)
+            Show(row, result);
     }
 
     private void OnRestore(object sender, RoutedEventArgs e)

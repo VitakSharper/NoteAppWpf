@@ -79,6 +79,7 @@ public partial class NoteEditorView : UserControl
             _subscribedViewModel.SyncAllBlocksRequested -= SyncAllRichTextBoxes;
             _subscribedViewModel.SnapshotRequested -= SnapshotAllRichTextBoxes;
             _subscribedViewModel.PasswordRequested -= OnPasswordRequested;
+            _subscribedViewModel.NewPasswordRequested -= OnNewPasswordRequested;
         }
 
         _subscribedViewModel = vm;
@@ -88,6 +89,7 @@ public partial class NoteEditorView : UserControl
             vm.SyncAllBlocksRequested += SyncAllRichTextBoxes;
             vm.SnapshotRequested += SnapshotAllRichTextBoxes;
             vm.PasswordRequested += OnPasswordRequested;
+            vm.NewPasswordRequested += OnNewPasswordRequested;
         }
     }
 
@@ -113,6 +115,16 @@ public partial class NoteEditorView : UserControl
     private string? OnPasswordRequested()
     {
         var dialog = new PasswordDialog(isSetMode: true)
+        {
+            Owner = Window.GetWindow(this)
+        };
+        return dialog.ShowDialog() == true ? dialog.Password : null;
+    }
+
+    private string? OnNewPasswordRequested()
+    {
+        var dialog = new PasswordDialog(isSetMode: true, "Change Password",
+            "Choose the new password. The note is saved with it right away; earlier versions keep the password they were saved with.")
         {
             Owner = Window.GetWindow(this)
         };
@@ -1849,6 +1861,9 @@ public partial class NoteEditorView : UserControl
             ToolTip = "The states earlier saves replaced; bring one back" };
         history.Click += (_, _) => new VersionHistoryWindow(vm) { Owner = Window.GetWindow(this) }.ShowDialog();
         menu.Items.Add(history);
+        if (vm.CanChangePassword)
+            menu.Items.Add(new MenuItem { Header = "Change password…", Command = vm.ChangePasswordCommand,
+                ToolTip = "Encrypt the note with a new password (it is saved right away)" });
         menu.IsOpen = true;
     }
 

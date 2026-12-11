@@ -62,6 +62,11 @@
                                Style="{StaticResource MaterialDesignHeadline6TextBlock}" />
                     <TextBlock x:Name="PreviewError" DockPanel.Dock="Top" TextWrapping="Wrap" Visibility="Collapsed"
                                Foreground="{DynamicResource MaterialDesignValidationErrorBrush}" />
+                    <!-- An encrypted version saved before the note's password was changed. -->
+                    <Button x:Name="OtherPasswordButton" DockPanel.Dock="Top" HorizontalAlignment="Left" Margin="0,8,0,0"
+                            Content="Open it with its password…" Visibility="Collapsed" Click="OnOtherPassword"
+                            Style="{StaticResource MaterialDesignOutlinedButton}"
+                            ToolTip="The password the note had when this version was saved" />
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <ItemsControl x:Name="PreviewLines">
                             <ItemsControl.ItemTemplate>
