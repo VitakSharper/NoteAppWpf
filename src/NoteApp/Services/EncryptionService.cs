@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -6,14 +7,30 @@ using NoteApp.Domain.ValueObjects;
 
 namespace NoteApp.Services;
 
+// AES-256-GCM under a PBKDF2-HMAC-SHA256 key. Two payload formats:
+//   2 (written now): "NAE2" · iteration count (int32, little-endian) · salt · nonce · tag · ciphertext,
+//     the first 8 bytes authenticated with the ciphertext (GCM associated data);
+//   1 (before):      salt · nonce · tag · ciphertext, 100 000 iterations, no marker.
+// Both are read; a note's next save writes format 2, so old notes upgrade as they are edited
+// (versions keep the format they were saved in). The count travels with the payload, so it can
+// be raised again later without another format.
 public static class EncryptionService
 {
     private const int SaltSize = 16;
     private const int NonceSize = 12;
     private const int TagSize = 16;
     private const int KeySize = 32;
-    private const int Iterations = 100_000;
     private const int HeaderSize = SaltSize + NonceSize + TagSize; // 44 bytes
+
+    // OWASP's figure for PBKDF2-HMAC-SHA256 (2023). About a quarter of a second: hence NoteService
+    // derives keys off the UI thread.
+    public const int Iterations = 600_000;
+    internal const int LegacyIterations = 100_000;
+    // A hand-edited count must not freeze the app for minutes before failing.
+    private const int MaxIterations = 10_000_000;
+
+    private static ReadOnlySpan<byte> Marker => "NAE2"u8;
+    private const int PrefixSize = 8; // marker + iteration count
 
     public static byte[] EncryptBlocks(IReadOnlyList<NoteBlock> blocks, string password)
     {
@@ -29,55 +46,76 @@ public static class EncryptionService
         return BlocksFromJson(json);
     }
 
-    private static byte[] Encrypt(byte[] plainData, string password)
+    // Format 2.
+    internal static byte[] Encrypt(byte[] plainData, string password, int iterations = Iterations)
     {
-        var salt = RandomNumberGenerator.GetBytes(SaltSize);
-        var key = DeriveKey(password, salt);
-        var nonce = RandomNumberGenerator.GetBytes(NonceSize);
-        var cipherText = new byte[plainData.Length];
-        var tag = new byte[TagSize];
+        var result = new byte[PrefixSize + HeaderSize + plainData.Length];
+        var prefix = result.AsSpan(0, PrefixSize);
+        Marker.CopyTo(prefix);
+        BinaryPrimitives.WriteInt32LittleEndian(prefix[Marker.Length..], iterations);
 
-        using var aes = new AesGcm(key, TagSize);
-        aes.Encrypt(nonce, plainData, cipherText, tag);
+        var salt = result.AsSpan(PrefixSize, SaltSize);
+        var nonce = result.AsSpan(PrefixSize + SaltSize, NonceSize);
+        var tag = result.AsSpan(PrefixSize + SaltSize + NonceSize, TagSize);
+        var cipherText = result.AsSpan(PrefixSize + HeaderSize);
+        RandomNumberGenerator.Fill(salt);
+        RandomNumberGenerator.Fill(nonce);
 
-        // Pack: [salt][nonce][tag][ciphertext]
-        var result = new byte[HeaderSize + cipherText.Length];
-        Buffer.BlockCopy(salt, 0, result, 0, SaltSize);
-        Buffer.BlockCopy(nonce, 0, result, SaltSize, NonceSize);
-        Buffer.BlockCopy(tag, 0, result, SaltSize + NonceSize, TagSize);
-        Buffer.BlockCopy(cipherText, 0, result, HeaderSize, cipherText.Length);
-
+        using var aes = new AesGcm(DeriveKey(password, salt, iterations), TagSize);
+        aes.Encrypt(nonce, plainData, cipherText, tag, associatedData: prefix);
         return result;
     }
 
-    private static byte[] Decrypt(byte[] packed, string password)
+    // The format the payload was written in: 2 for this release's, 1 for older ones.
+    public static int FormatOf(byte[] packed) => HasFormat2Prefix(packed, out _) ? 2 : 1;
+
+    internal static byte[] Decrypt(byte[] packed, string password)
     {
+        if (HasFormat2Prefix(packed, out var iterations))
+        {
+            try
+            {
+                return DecryptCore(packed.AsSpan(PrefixSize), password, iterations, packed.AsSpan(0, PrefixSize));
+            }
+            catch (CryptographicException)
+            {
+                // A wrong password — or a format-1 payload whose random salt happens to begin
+                // with the marker (one in four billion): it is tried as such below.
+            }
+        }
+
         if (packed.Length < HeaderSize)
             throw new CryptographicException("Invalid encrypted data.");
 
-        var salt = new byte[SaltSize];
-        var nonce = new byte[NonceSize];
-        var tag = new byte[TagSize];
-        Buffer.BlockCopy(packed, 0, salt, 0, SaltSize);
-        Buffer.BlockCopy(packed, SaltSize, nonce, 0, NonceSize);
-        Buffer.BlockCopy(packed, SaltSize + NonceSize, tag, 0, TagSize);
+        return DecryptCore(packed, password, LegacyIterations, ReadOnlySpan<byte>.Empty);
+    }
 
-        var cipherText = new byte[packed.Length - HeaderSize];
-        Buffer.BlockCopy(packed, HeaderSize, cipherText, 0, cipherText.Length);
+    private static bool HasFormat2Prefix(byte[] packed, out int iterations)
+    {
+        iterations = 0;
+        if (packed.Length < PrefixSize + HeaderSize || !packed.AsSpan(0, Marker.Length).SequenceEqual(Marker))
+            return false;
 
-        var key = DeriveKey(password, salt);
+        iterations = BinaryPrimitives.ReadInt32LittleEndian(packed.AsSpan(Marker.Length, sizeof(int)));
+        return iterations is > 0 and <= MaxIterations;
+    }
+
+    // [salt][nonce][tag][ciphertext]
+    private static byte[] DecryptCore(ReadOnlySpan<byte> body, string password, int iterations, ReadOnlySpan<byte> associatedData)
+    {
+        var salt = body[..SaltSize];
+        var nonce = body.Slice(SaltSize, NonceSize);
+        var tag = body.Slice(SaltSize + NonceSize, TagSize);
+        var cipherText = body[HeaderSize..];
         var plainData = new byte[cipherText.Length];
 
-        using var aes = new AesGcm(key, TagSize);
-        aes.Decrypt(nonce, cipherText, tag, plainData);
-
+        using var aes = new AesGcm(DeriveKey(password, salt, iterations), TagSize);
+        aes.Decrypt(nonce, cipherText, tag, plainData, associatedData);
         return plainData;
     }
 
-    private static byte[] DeriveKey(string password, byte[] salt)
-    {
-        return Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, KeySize);
-    }
+    private static byte[] DeriveKey(string password, ReadOnlySpan<byte> salt, int iterations) =>
+        Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(password), salt, iterations, HashAlgorithmName.SHA256, KeySize);
 
     // The plain JSON inside the encrypted payload; also what a plain note's versions hold.
     public static string BlocksToJson(IReadOnlyList<NoteBlock> blocks)

@@ -82,6 +82,63 @@ public class EncryptionServiceTests
     public void Decrypt_PayloadShorterThanTheHeader_Throws() =>
         Assert.Throws<CryptographicException>(() => EncryptionService.DecryptBlocks(new byte[10], "pw"));
 
+    // --- Format 2 (marker + iteration count) and the notes written before it ---
+
+    [Fact]
+    public void Encrypt_WritesTheCurrentFormatWithItsIterationCount()
+    {
+        var encrypted = EncryptionService.EncryptBlocks(SampleBlocks(), "pw");
+
+        Assert.Equal("NAE2"u8.ToArray(), encrypted[..4]);
+        Assert.Equal(EncryptionService.Iterations, BitConverter.ToInt32(encrypted, 4));
+        Assert.Equal(2, EncryptionService.FormatOf(encrypted));
+        Assert.True(EncryptionService.Iterations >= 600_000);
+    }
+
+    // Built here exactly as releases up to 1.2 did it, independently of EncryptionService:
+    // [salt][nonce][tag][ciphertext], PBKDF2-SHA256 at 100 000 iterations over the password string.
+    [Fact]
+    public void A_note_encrypted_by_an_older_release_still_opens()
+    {
+        var blocks = SampleBlocks();
+        var json = System.Text.Encoding.UTF8.GetBytes(EncryptionService.BlocksToJson(blocks));
+        var salt = RandomNumberGenerator.GetBytes(16);
+        var nonce = RandomNumberGenerator.GetBytes(12);
+        var tag = new byte[16];
+        var cipherText = new byte[json.Length];
+        using (var aes = new AesGcm(Rfc2898DeriveBytes.Pbkdf2("pässwörd", salt, 100_000, HashAlgorithmName.SHA256, 32), 16))
+            aes.Encrypt(nonce, json, cipherText, tag);
+        byte[] legacy = [.. salt, .. nonce, .. tag, .. cipherText];
+
+        var decrypted = EncryptionService.DecryptBlocks(legacy, "pässwörd");
+
+        Assert.Equal(1, EncryptionService.FormatOf(legacy));
+        Assert.Equal(blocks.Select(b => b.Id), decrypted.Select(b => b.Id));
+        Assert.ThrowsAny<CryptographicException>(() => EncryptionService.DecryptBlocks(legacy, "wrong"));
+    }
+
+    // The count is authenticated: lowering it to speed up a guess breaks the payload.
+    [Fact]
+    public void A_tampered_iteration_count_is_refused()
+    {
+        var encrypted = EncryptionService.EncryptBlocks(SampleBlocks(), "pw");
+        BitConverter.GetBytes(1_000).CopyTo(encrypted, 4);
+
+        Assert.ThrowsAny<CryptographicException>(() => EncryptionService.DecryptBlocks(encrypted, "pw"));
+    }
+
+    // A count far beyond any real one is not run (minutes of hashing before failing).
+    [Fact]
+    public void An_absurd_iteration_count_is_not_run()
+    {
+        var encrypted = EncryptionService.EncryptBlocks(SampleBlocks(), "pw");
+        BitConverter.GetBytes(int.MaxValue).CopyTo(encrypted, 4);
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.ThrowsAny<CryptographicException>(() => EncryptionService.DecryptBlocks(encrypted, "pw"));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10));
+    }
+
     [Fact]
     public void Encrypt_UsesFreshSaltAndNonce_SoIdenticalInputDiffers()
     {

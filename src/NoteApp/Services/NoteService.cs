@@ -21,23 +21,30 @@ public sealed class NoteService(INoteRepository noteRepository)
         if (!Note.Create(noteTitle, blocks, tags, isEncrypted: password is not null).TryGet(out var note, out var noteError))
             return Result<Note, AppError>.Fail(noteError);
 
-        var encryptedContent = password is null ? null : EncryptionService.EncryptBlocks(blocks, password);
+        var encryptedContent = password is null ? null : await EncryptAsync(blocks, password);
         return await noteRepository.CreateAsync(note, encryptedContent);
     }
 
-    public Task<Result<Note, AppError>> UpdateNoteAsync(Note note, string? password = null)
+    public async Task<Result<Note, AppError>> UpdateNoteAsync(Note note, string? password = null)
     {
         if (!note.IsEncrypted)
-            return noteRepository.UpdateAsync(note);
+            return await noteRepository.UpdateAsync(note);
 
         // Never let an encrypted note fall through to the plaintext path: without
         // the password the repository would store the blocks in clear.
         if (password is null)
-            return Task.FromResult(Result<Note, AppError>.Fail(
-                AppError.Validation("A password is required to save an encrypted note.")));
+            return Result<Note, AppError>.Fail(AppError.Validation("A password is required to save an encrypted note."));
 
-        return noteRepository.UpdateAsync(note, EncryptionService.EncryptBlocks(note.Blocks, password));
+        return await noteRepository.UpdateAsync(note, await EncryptAsync(note.Blocks, password));
     }
+
+    // Deriving the key takes a good fraction of a second (EncryptionService.Iterations): never on
+    // the UI thread, which would freeze at every save and every unlock.
+    private static Task<byte[]> EncryptAsync(IReadOnlyList<NoteBlock> blocks, string password) =>
+        Task.Run(() => EncryptionService.EncryptBlocks(blocks, password));
+
+    private static Task<IReadOnlyList<NoteBlock>> DecryptAsync(byte[] content, string password) =>
+        Task.Run(() => EncryptionService.DecryptBlocks(content, password));
 
     public async Task<Result<Note, AppError>> UnlockNoteAsync(NoteId id, string password)
     {
@@ -55,7 +62,7 @@ public sealed class NoteService(INoteRepository noteRepository)
             if (encryptedContent is null)
                 return Result<Note, AppError>.Fail(AppError.Validation("No encrypted content found."));
 
-            var blocks = EncryptionService.DecryptBlocks(encryptedContent, password);
+            var blocks = await DecryptAsync(encryptedContent, password);
             return Result<Note, AppError>.Ok(note with { Blocks = blocks });
         }
         catch (CryptographicException)
@@ -130,7 +137,7 @@ public sealed class NoteService(INoteRepository noteRepository)
             else if (password is null)
                 return Result<NoteVersionContent, AppError>.Fail(AppError.Validation("This version is encrypted and the note's password is not known."));
             else
-                blocks = EncryptionService.DecryptBlocks(content, password);
+                blocks = await DecryptAsync(content, password);
 
             return Result<NoteVersionContent, AppError>.Ok(new NoteVersionContent(ToVersion(row), row.Title, blocks));
         }
