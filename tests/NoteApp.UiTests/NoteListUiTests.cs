@@ -60,6 +60,54 @@ public class NoteListUiTests
         }
     });
 
+    // The ListBox drops its selection when its rows are replaced (every save reloads them):
+    // the open note has to come back selected.
+    [Fact]
+    public void A_reload_leaves_the_open_note_selected_in_the_list() => Wpf.Run(() =>
+    {
+        var now = DateTime.UtcNow;
+        var rows = new StableRows(("first", now), ("second", now.AddDays(-1)));
+        var settings = new AppSettingsService(Path.Combine(Path.GetTempPath(), "NoteApp.UiTests", $"{Guid.NewGuid()}.json"));
+        var vm = new NoteListViewModel(new NoteService(rows), new NoTags(), settings);
+        var view = new NoteListView { DataContext = vm };
+        var window = Wpf.Show(view, 400, 800);
+        try
+        {
+            Wpf.Pump();
+            vm.SelectedNote = vm.Notes.Single(n => n.Title.Value == "second");
+            Wpf.Pump();
+
+            vm.LoadNotesCommand.Execute(null);
+            Wpf.Pump();
+
+            var list = Wpf.Descendants<ListBox>(view).Single(l => l.Name == "NotesList");
+            Assert.Equal("second", vm.SelectedNote?.Title.Value);
+            Assert.Same(vm.SelectedNote, list.SelectedItem);
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    // Same ids at every query, new records each time — as the database gives them.
+    private sealed class StableRows(params (string Title, DateTime UpdatedUtc)[] notes) : UnusedNoteRepository
+    {
+        private readonly Guid[] _ids = notes.Select(_ => Guid.NewGuid()).ToArray();
+
+        public override Task<Result<IReadOnlyList<NoteSummaryRow>, AppError>> SearchSummariesAsync(NoteQuery query) =>
+            Task.FromResult(Result<IReadOnlyList<NoteSummaryRow>, AppError>.Ok(query.Shelf == NoteShelf.Trash ? [] : notes.Select((n, i) => new NoteSummaryRow
+            {
+                Id = _ids[i],
+                Title = n.Title,
+                CreatedAt = DateTime.SpecifyKind(n.UpdatedUtc, DateTimeKind.Unspecified),
+                UpdatedAt = DateTime.SpecifyKind(n.UpdatedUtc, DateTimeKind.Unspecified),
+                Tags = [],
+                HasText = true,
+                FirstTextPlain = "text"
+            }).ToList()));
+    }
+
     private static List<string> Headings(NoteListView view) =>
         Wpf.Descendants<GroupItem>(view)
             .Select(g => ((System.Windows.Data.CollectionViewGroup)g.DataContext).Name as string ?? "")

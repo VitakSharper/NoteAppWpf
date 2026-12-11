@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 
 namespace NoteApp.Views;
 
@@ -14,6 +15,21 @@ public partial class NoteListView : UserControl
     {
         if (DataContext is ViewModels.NoteListViewModel vm)
             vm.LoadNotesCommand.Execute(null);
+    }
+
+    // A reload (after every save) replaces the rows and starts the list from the top again; the
+    // view model then selects the open note again, and this brings it back on screen. Once the
+    // new rows exist, hence deferred.
+    private void OnNoteSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (NotesList.SelectedItem is not { } selected)
+            return;
+
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            if (ReferenceEquals(NotesList.SelectedItem, selected))
+                NotesList.ScrollIntoView(selected);
+        }));
     }
 
     // Markdown and text files dropped on the list become notes (MainViewModel.ImportFilesAsync).

@@ -152,6 +152,36 @@ public class NoteListTrashTests
         Assert.False(repo.IsPinned(repo.IdOf("beta")));
     }
 
+    // A reload follows every save: the open note stays selected, and is not opened again.
+    [Fact]
+    public async Task A_reload_keeps_the_selected_note_without_opening_it_again()
+    {
+        var (vm, repo) = ListWith("alpha", "beta");
+        await vm.LoadNotes();
+        var opened = new List<string>();
+        vm.EditNoteRequested += n => opened.Add(n.Title.Value);
+        vm.SelectedNote = vm.Notes.Single(n => n.Title.Value == "beta");
+
+        await vm.LoadNotes();
+
+        Assert.Equal(repo.IdOf("beta"), vm.SelectedNote?.Id.Value);
+        Assert.Contains(vm.SelectedNote, vm.Notes);
+        Assert.Equal(["beta"], opened);
+    }
+
+    [Fact]
+    public async Task Pinning_the_selected_note_keeps_it_selected()
+    {
+        var (vm, repo) = ListWith("alpha", "beta");
+        await vm.LoadNotes();
+        vm.SelectedNote = vm.Notes.Single(n => n.Title.Value == "beta");
+
+        await vm.TogglePinCommand.ExecuteAsync(vm.SelectedNote);
+
+        Assert.Equal(repo.IdOf("beta"), vm.SelectedNote?.Id.Value);
+        Assert.True(vm.SelectedNote!.IsPinned);
+    }
+
     private static (NoteListViewModel Vm, FakeNoteRepository Repo) ListWith(params string[] titles)
     {
         var repo = new FakeNoteRepository();

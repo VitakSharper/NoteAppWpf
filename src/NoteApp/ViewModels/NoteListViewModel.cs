@@ -95,8 +95,36 @@ public partial class NoteListViewModel : ObservableObject
     // resurrect it. They are restored or purged from the row menu instead.
     partial void OnSelectedNoteChanged(NoteSummary? value)
     {
-        if (value is { IsDeleted: false })
+        if (!_reselecting && value is { IsDeleted: false })
             EditNoteRequested?.Invoke(value);
+    }
+
+    // Replacing the collection, or a row of it, makes the ListBox drop its selection: the new
+    // summary of the same note is another record, never equal to the old one (its tag list is
+    // another list). The note that was selected — the one open in the editor — is selected
+    // again, without EditNoteRequested: it is already open.
+    private bool _reselecting;
+
+    private void KeepingSelection(Action change)
+    {
+        var selected = SelectedNote?.Id;
+        change();
+        if (selected is not { } id)
+            return;
+
+        var row = Notes.FirstOrDefault(n => n.Id == id);
+        if (ReferenceEquals(row, SelectedNote))
+            return;
+
+        _reselecting = true;
+        try
+        {
+            SelectedNote = row;
+        }
+        finally
+        {
+            _reselecting = false;
+        }
     }
 
     partial void OnIsTrashViewChanged(bool value)
@@ -164,11 +192,14 @@ public partial class NoteListViewModel : ObservableObject
                 search.PinnedOnly,
                 search.EncryptedOnly));
 
-            result.Match(
-                success: notes => Notes = new ObservableCollection<NoteSummary>(notes),
-                failure: error => ShowMessage?.Invoke(error.Message));
+            KeepingSelection(() =>
+            {
+                result.Match(
+                    success: notes => Notes = new ObservableCollection<NoteSummary>(notes),
+                    failure: error => ShowMessage?.Invoke(error.Message));
 
-            ApplySort();
+                ApplySort();
+            });
             EmptyTrashCommand.NotifyCanExecuteChanged();
 
             var tagsResult = await _tagRepository.GetAllAsync();
@@ -194,7 +225,7 @@ public partial class NoteListViewModel : ObservableObject
     }
 
     // Pinned notes first, whatever the sort; the sort then orders each group.
-    private void ApplySort()
+    private void ApplySort() => KeepingSelection(() =>
     {
         var pinnedFirst = Notes.OrderByDescending(n => n.IsPinned);
         var sorted = SelectedSort.Direction == ListSortDirection.Ascending
@@ -213,7 +244,7 @@ public partial class NoteListViewModel : ObservableObject
 
         Notes = new ObservableCollection<NoteSummary>(sorted);
         ApplyGrouping();
-    }
+    });
 
     // Date headings on the view of the collection the ListBox shows; the rows come sorted
     // already, so the groups appear in order. Recomputed with every sort, "today" included.
@@ -278,10 +309,13 @@ public partial class NoteListViewModel : ObservableObject
             return;
         }
 
-        var index = Notes.IndexOf(note);
-        if (index >= 0)
-            Notes[index] = note with { IsPinned = !note.IsPinned };
-        ApplySort();
+        KeepingSelection(() =>
+        {
+            var index = Notes.IndexOf(note);
+            if (index >= 0)
+                Notes[index] = note with { IsPinned = !note.IsPinned };
+            ApplySort();
+        });
     }
 
     // The row menu and the editor's ⋮ menu: a copy of the stored note, encrypted as it was.

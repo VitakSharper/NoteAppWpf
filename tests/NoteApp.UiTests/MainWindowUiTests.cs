@@ -33,4 +33,20 @@ public class MainWindowUiTests
             window.Close();
         }
     });
+
+    // The title bar and the taskbar take the exe's icon (Resources/app.ico), like the tray:
+    // an Icon set in code would show something else there.
+    [Fact]
+    public void The_window_leaves_its_icon_to_the_exe() => Wpf.Run(() =>
+    {
+        var window = new MainWindow { Left = -10000, Top = -10000, ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            Assert.Null(window.Icon);
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
 }

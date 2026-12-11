@@ -255,8 +255,9 @@
         <!-- Comfortable single-column note list -->
         <!-- Grouped by date headings under a date sort (NoteListViewModel.ApplyGrouping);
              virtualizing still, or a long list would build every row at once. -->
-        <ListBox Grid.Row="5" ItemsSource="{Binding Notes}" Margin="8,0,8,8"
+        <ListBox x:Name="NotesList" Grid.Row="5" ItemsSource="{Binding Notes}" Margin="8,0,8,8"
                  SelectedItem="{Binding SelectedNote}"
+                 SelectionChanged="OnNoteSelectionChanged"
                  HorizontalContentAlignment="Stretch"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  VirtualizingPanel.IsVirtualizingWhenGrouping="True"
