@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/VitakSharper/NoteAppWpf/actions/workflows/ci.yml/badge.svg)](https://github.com/VitakSharper/NoteAppWpf/actions/workflows/ci.yml)
 
-A WPF desktop application for managing notes, built with .NET 10, SQL Server, and Material Design.
+A WPF desktop application for managing notes, built with .NET 11, SQL Server, and Material Design.
 
 ## Features
 
@@ -24,19 +24,20 @@ A WPF desktop application for managing notes, built with .NET 10, SQL Server, an
 - **Search & filter** — Search by title/content (every word must match; `"exact phrase"`, `tag:work`, `has:file` / `link` / `checklist` / `code` / `secret`, `is:pinned`, `is:encrypted`), filter by tags or note type; the matches are highlighted in the list, whose preview moves to show them
 - **Archive** — Right-click › Archive keeps a note out of the list without trashing it; the archive toggle next to the sort shows them (open and edit as usual, Unarchive brings one back, UNDO in the snackbar)
 - **Full CRUD** — Create, read, update, delete notes and tags
-- **Version history** — Every save keeps what it replaces (the last 10 by default, Settings › Versions kept); ⋮ › Version history shows each earlier state and puts one back in the editor, to save or not. An encrypted note's versions stay encrypted and open with its password
+- **Version history** — Every save keeps what it replaces (the last 10 by default, Settings › Versions kept); ⋮ › Version history shows each earlier state and puts one back in the editor, to save or not. An encrypted note's versions stay encrypted and open with its password — after a password change, an older version asks for the one it was saved with
 - **Trash with undo** — Deleting a note moves it to the trash and the snackbar offers UNDO; the Trash view restores or deletes forever, and only the permanent gestures ask for confirmation
-- **Draft recovery** — While a note has unsaved changes a draft is kept every 20 s (never for encrypted notes, nor for notes holding a secret); after a crash NoteApp offers to restore it at the next start
+- **Draft recovery** — While a note has unsaved changes a draft is kept every 20 s (never for encrypted notes, nor for notes holding a secret; attachments the note already stores are not copied into it); after a crash NoteApp offers to restore it at the next start
 - **Status line** — Under the editor: the note's word count (text, checklists, code, link descriptions, updated as you type), when it was last saved, and an "Unsaved changes" marker
 - **Unsaved-changes guard** — Leaving a modified note (opening another one, New note, Cancel, closing the window) offers to save, discard, or stay in the editor
 - **Reminders** — The bell in a note's header, or on a checklist item, sets when to be reminded (quick picks: in an hour, this evening, tomorrow 09:00, next Monday); NoteApp shows a Windows notification at that time — or at its next start if it was closed — and the Reminders page (bell in the rail) lists what is overdue, today, tomorrow and later
 - **Quick notes from anywhere** — `Ctrl+Alt+N` in any application (or the notification-area icon's Quick note) opens a small window; `Ctrl+Enter` saves it as a note titled by its first line
 - **Notification area** — NoteApp's icon near the clock opens it, writes a quick note or quits; optionally (Settings) closing the window leaves NoteApp running there, with any open encrypted note locked
+- **One instance** — Starting NoteApp again brings the running window to the front instead of opening a second one (a test instance with its own data folder runs alongside)
 - **Quick switcher** — `Ctrl+K`: type a few letters of a title (start, a word, or letters in order) and Enter opens the note; the same box runs commands (new note, new from template, archive, trash, tags, settings, theme…)
 - **Back / Forward** — `Alt+Left` / `Alt+Right`, the mouse's side buttons or the arrows in the editor header move through the notes opened, like a browser
 - **Keyboard shortcuts** — `Ctrl+N` new note, `Ctrl+K` quick switcher, `Alt+Left/Right` back / forward, `Ctrl+S` save, `Esc` close the editor (or the Settings dialog), `Ctrl+F` search the text block under the cursor or, from anywhere else, the note list; `Ctrl+B/I/U` are native to the rich text box, `Ctrl+Shift+X/H/C` strike, highlight, code; a click (text blocks) or `Ctrl+Click` (anywhere) opens a link; `F11` focus mode (the editor takes the whole window); `Ctrl+wheel`, `Ctrl+Plus/Minus` zoom the blocks, `Ctrl+0` resets
 - **In-app help** — `F1` or the `?` in the rail opens a non-modal help window: getting started, the shortcut table, blocks, search and tags, encryption, backup, and where settings and logs live
-- **Encrypted notes** — Optional per-note password; blocks are stored AES-GCM encrypted (PBKDF2 key derivation). Text copied out of an encrypted note stays out of the clipboard history and is wiped after 30 s
+- **Encrypted notes** — Optional per-note password; blocks are stored AES-256-GCM encrypted (PBKDF2-SHA256, 600,000 iterations; notes saved by older releases still open and move to the new format at their next save). ⋮ › Change password… re-encrypts the note under a new one. Text copied out of an encrypted note stays out of the clipboard history and is wiped after 30 s
 - **Automatic lock** — An open encrypted note closes itself after a configurable idle period (default 5 minutes, `Never` to disable), and at once when Windows locks (`Win+L`), the remote session disconnects or the computer goes to sleep (a setting too) — saving unsaved changes first and forgetting the password
 - **PDF, Word & Markdown export** — Export a note to PDF (QuestPDF), `.docx` (Open XML SDK) or `.md` (CommonMark, images in a folder beside it): text with formatting and images, checklists as ticked boxes (in-progress items as `[/]` in Markdown and PDF, ◐ in Word), clickable links (link blocks, and addresses in text and checklist items), attachments listed by name and size, and secrets without their password
 - **Markdown import** — Drop `.md` / `.txt` files on the note list (or the rail's import button): one note per file, the reverse of the Markdown export — headings, emphasis, strikethrough, `<mark>`, inline code, lists and links in text blocks, task lists as checklists (`[/]` items as in progress), fenced code as code blocks, local images embedded, a leading `# Title` as the title
@@ -49,7 +50,7 @@ A WPF desktop application for managing notes, built with .NET 10, SQL Server, an
 | Layer | Technology |
 |-------|-----------|
 | UI | WPF + [MaterialDesignInXAML](https://github.com/MaterialDesignInXAML/MaterialDesignInXamlToolkit) |
-| Framework | .NET 10 |
+| Framework | .NET 11 |
 | MVVM | [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet) |
 | ORM | Entity Framework Core 10 |
 | Database | SQL Server |
@@ -58,7 +59,7 @@ A WPF desktop application for managing notes, built with .NET 10, SQL Server, an
 
 ## Prerequisites
 
-- [.NET 10 SDK](https://dotnet.microsoft.com/download)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download)
 - SQL Server instance (tested with SQL Server 2022)
 
 ## Getting Started
@@ -102,7 +103,7 @@ dotnet run --project src/NoteApp
 dotnet test NoteApp.slnx
 ```
 
-`NoteApp.Tests` covers the pure layers (functional core, value objects, mapping, encryption, preview, view models) and needs neither a database nor a UI thread. `NoteApp.UiTests` drives the real WPF views off-screen on a dedicated STA thread — typing, links, lists — still without a database.
+`NoteApp.Tests` covers the pure layers (functional core, value objects, mapping, encryption, preview, view models) without a database or a UI thread; its `Data` tests run the repository and the backup against a throwaway SQL Server database — LocalDB by default (`(localdb)\MSSQLLocalDB`, installed with Visual Studio), or the server `NOTEAPP_TEST_SQLSERVER` names — and are skipped when none is reachable. `NoteApp.UiTests` drives the real WPF views off-screen on a dedicated STA thread — typing, links, lists — still without a database.
 
 ### 6. Run a test instance (optional)
 

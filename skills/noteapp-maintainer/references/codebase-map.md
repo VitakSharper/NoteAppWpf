@@ -2,7 +2,7 @@
 
 ## Overview
 
-- Application type: WPF desktop app targeting `net10.0-windows`
+- Application type: WPF desktop app targeting `net11.0-windows`
 - UI stack: WPF + MaterialDesignInXAML
 - State pattern: MVVM with `CommunityToolkit.Mvvm`
 - Data stack: EF Core 10 + SQL Server

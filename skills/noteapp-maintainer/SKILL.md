@@ -1,6 +1,6 @@
 ---
 name: noteapp-maintainer
-description: Maintain or extend the NoteApp WPF desktop application in this repository. Use when Codex needs to add features, fix bugs, review code, explain architecture, or update documentation for the .NET 10, WPF, EF Core, and SQL Server codebase, especially around multi-block notes, encrypted notes, MVVM view-models, Material Design XAML views, functional domain models, repositories, mappings, or EF migrations.
+description: Maintain or extend the NoteApp WPF desktop application in this repository. Use when Codex needs to add features, fix bugs, review code, explain architecture, or update documentation for the .NET 11, WPF, EF Core, and SQL Server codebase, especially around multi-block notes, encrypted notes, MVVM view-models, Material Design XAML views, functional domain models, repositories, mappings, or EF migrations.
 ---
 
 # NoteApp Maintainer
