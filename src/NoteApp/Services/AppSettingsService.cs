@@ -28,14 +28,30 @@ public sealed class AppSettingsService
         Current = Load();
     }
 
-    public void Save(AppSettings settings)
+    // Through a temporary file, as DraftStore does: the file is rewritten often (zoom, reminder
+    // checkpoint, update check), and a crash in the middle of a write used to leave a truncated
+    // file that loaded as the defaults — every setting gone, the backup password with them.
+    // The settings apply in memory either way; false when the file could not be written (locked
+    // by another program, a read-only folder), which only the explicit "Save settings" reports.
+    public bool Save(AppSettings settings)
     {
-        var directory = Path.GetDirectoryName(SettingsFilePath);
-        if (!string.IsNullOrWhiteSpace(directory))
-            Directory.CreateDirectory(directory);
-
-        File.WriteAllText(SettingsFilePath, JsonSerializer.Serialize(PersistedSettings.From(settings), SerializerOptions));
         Current = settings;
+        var temporary = SettingsFilePath + ".tmp";
+        try
+        {
+            var directory = Path.GetDirectoryName(SettingsFilePath);
+            if (!string.IsNullOrWhiteSpace(directory))
+                Directory.CreateDirectory(directory);
+
+            File.WriteAllText(temporary, JsonSerializer.Serialize(PersistedSettings.From(settings), SerializerOptions));
+            File.Move(temporary, SettingsFilePath, overwrite: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            try { File.Delete(temporary); } catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { }
+            return false;
+        }
     }
 
     private AppSettings Load()

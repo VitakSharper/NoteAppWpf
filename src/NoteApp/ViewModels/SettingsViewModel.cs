@@ -119,9 +119,9 @@ public partial class SettingsViewModel : ObservableObject
 
     // From the current settings, not a new record: the ones this form does not show (the
     // editor zoom, set with Ctrl+wheel) must survive a "Save settings".
-    private void PersistSettings()
+    private bool PersistSettings()
     {
-        _settingsService.Save(_settingsService.Current with
+        return _settingsService.Save(_settingsService.Current with
         {
             ConfirmNoteDeletion = ConfirmNoteDeletion,
             ConfirmTagDeletion = ConfirmTagDeletion,
@@ -143,8 +143,9 @@ public partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private void Save()
     {
-        PersistSettings();
-        ShowMessage?.Invoke("Settings saved.");
+        ShowMessage?.Invoke(PersistSettings()
+            ? "Settings saved."
+            : $"Settings applied, but {_settingsService.SettingsFilePath} could not be written: they will be lost at the next start.");
     }
 
     [RelayCommand]

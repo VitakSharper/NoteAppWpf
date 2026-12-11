@@ -118,6 +118,26 @@ public class AppSettingsServiceTests : IDisposable
     public void An_unlisted_delay_falls_back_to_the_default_option() =>
         Assert.Equal(5, LockTimeoutOption.For(7).Minutes);
 
+    // Another program holding the file (an antivirus, a sync client): the previous file stays
+    // whole, the new settings still apply for this session, and nothing is thrown at the UI.
+    [Fact]
+    public void A_write_that_cannot_land_keeps_the_previous_file_and_applies_in_memory()
+    {
+        var service = new AppSettingsService(_path);
+        Assert.True(service.Save(service.Current with { EditorZoom = 1.5 }));
+        var before = File.ReadAllText(_path);
+
+        bool saved;
+        using (new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.None))
+            saved = service.Save(service.Current with { EditorZoom = 2.0 });
+
+        Assert.False(saved);
+        Assert.Equal(2.0, service.Current.EditorZoom);
+        Assert.Equal(before, File.ReadAllText(_path));
+        Assert.False(File.Exists(_path + ".tmp"));
+        Assert.Equal(1.5, new AppSettingsService(_path).Current.EditorZoom);
+    }
+
     public void Dispose()
     {
         if (File.Exists(_path))

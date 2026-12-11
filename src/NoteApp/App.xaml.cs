@@ -25,6 +25,7 @@ public partial class App : Application
     private TrayIcon? _tray;
     private GlobalHotKey? _quickNoteKey;
     private QuickNoteWindow? _quickNote;
+    private SingleInstance? _instance;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -57,6 +58,17 @@ public partial class App : Application
             .Build();
 
         AppPaths.UseDataFolder(configuration["DataFolder"]);
+
+        // Already running on this data folder: that instance comes forward, this one goes.
+        _instance = new SingleInstance(AppPaths.DataFolder,
+            () => Dispatcher.BeginInvoke(new Action(() => _mainWindow?.ShowFromTray())));
+        if (!_instance.IsFirst)
+        {
+            _instance.Dispose();
+            _instance = null;
+            Shutdown();
+            return;
+        }
 
         var services = new ServiceCollection();
 
@@ -193,6 +205,7 @@ public partial class App : Application
         // A password copied in the last 30 s does not stay on the clipboard after NoteApp.
         SensitiveClipboard.ClearIfStillOurs();
         _serviceProvider?.Dispose();
+        _instance?.Dispose();
         base.OnExit(e);
     }
 
