@@ -63,7 +63,8 @@ public sealed class NoteRepository(IDbContextFactory<NoteDbContext> contextFacto
                 await context.SaveChangesAsync();
             }
 
-            return await GetByIdAsync(note.Id);
+            // What was written, not read back: reading it back fetched every attachment again.
+            return Result<Note, AppError>.Ok(note);
         }
         catch (Exception ex)
         {
@@ -71,59 +72,93 @@ public sealed class NoteRepository(IDbContextFactory<NoteDbContext> contextFacto
         }
     }
 
+    // Block by block rather than "delete all, insert all": a block the save did not change — an
+    // attachment above all — is not sent to the server again, and of a changed one only the
+    // columns that differ are. The replaced state becomes a version only when the title or the
+    // blocks changed (a save that only retagged the note keeps no copy of it), in the same
+    // transaction. The note comes back as written instead of being read again with its files.
     public async Task<Result<Note, AppError>> UpdateAsync(Note note, byte[]? encryptedContent = null)
     {
         try
         {
-            await using (var context = await contextFactory.CreateDbContextAsync())
-            {
-                var existing = await context.Notes
-                    .Include(n => n.Blocks)
-                    .Include(n => n.NoteTags)
-                    .FirstOrDefaultAsync(n => n.Id == note.Id.Value);
+            await using var context = await contextFactory.CreateDbContextAsync();
+            var existing = await context.Notes
+                .Include(n => n.Blocks)
+                .Include(n => n.NoteTags)
+                .FirstOrDefaultAsync(n => n.Id == note.Id.Value);
 
-                if (existing is null)
-                    return Result<Note, AppError>.Fail(AppError.NotFound($"Note with ID {note.Id} not found."));
+            if (existing is null)
+                return Result<Note, AppError>.Fail(AppError.NotFound($"Note with ID {note.Id} not found."));
 
-                // What is about to be replaced becomes a version, in the same transaction.
-                var keep = KeptVersions;
-                if (keep > 0 && VersionOf(existing) is { } version)
-                    context.NoteVersions.Add(version);
+            // Taken before anything is touched: the entities are updated in place below.
+            var keep = KeptVersions;
+            var version = keep > 0 ? VersionOf(existing) : null;
+            var titleChanged = existing.Title != note.Title.Value;
 
-                existing.Title = note.Title.Value;
-                existing.UpdatedAt = note.UpdatedAt;
+            existing.Title = note.Title.Value;
+            existing.UpdatedAt = note.UpdatedAt;
+            existing.IsEncrypted = encryptedContent is not null;
+            existing.EncryptedContent = encryptedContent;
+            var blocksChanged = ApplyBlocks(context, existing, encryptedContent is null ? NoteMapper.ToBlockEntities(note) : []);
+            ApplyTags(existing, note);
 
-                // Replace all blocks
-                context.NoteBlocks.RemoveRange(existing.Blocks);
+            // A new encrypted payload always differs (fresh salt and nonce): it counts as a change.
+            if (version is not null && (titleChanged || blocksChanged || encryptedContent is not null))
+                context.NoteVersions.Add(version);
 
-                if (encryptedContent is not null)
-                {
-                    existing.IsEncrypted = true;
-                    existing.EncryptedContent = encryptedContent;
-                    existing.Blocks = [];
-                }
-                else
-                {
-                    existing.IsEncrypted = false;
-                    existing.EncryptedContent = null;
-                    existing.Blocks = NoteMapper.ToBlockEntities(note);
-                }
+            await context.SaveChangesAsync();
+            await PruneVersionsAsync(context, note.Id, keep);
 
-                // Replace tags
-                existing.NoteTags.Clear();
-                foreach (var tag in note.Tags)
-                    existing.NoteTags.Add(new NoteTagEntity { NoteId = note.Id.Value, TagId = tag.Id });
-
-                await context.SaveChangesAsync();
-                await PruneVersionsAsync(context, note.Id, KeptVersions);
-            }
-
-            return await GetByIdAsync(note.Id);
+            return Result<Note, AppError>.Ok(note);
         }
         catch (Exception ex)
         {
             return Result<Note, AppError>.Fail(AppError.Database(ex.Message));
         }
+    }
+
+    // True when a block was added, removed or changed (its order included).
+    private static bool ApplyBlocks(NoteDbContext context, NoteEntity existing, List<NoteBlockEntity> incoming)
+    {
+        var changed = false;
+        var stored = existing.Blocks.ToDictionary(b => b.Id);
+        var keptIds = incoming.Select(b => b.Id).ToHashSet();
+
+        foreach (var gone in existing.Blocks.Where(b => !keptIds.Contains(b.Id)).ToList())
+        {
+            context.NoteBlocks.Remove(gone);
+            changed = true;
+        }
+
+        foreach (var block in incoming)
+        {
+            if (!stored.TryGetValue(block.Id, out var current))
+            {
+                context.NoteBlocks.Add(block);
+                changed = true;
+                continue;
+            }
+
+            // The same bytes: hand EF the array it already tracks, so the file is never seen as
+            // modified, whichever way its comparer looks at byte arrays.
+            if (current.FileData is not null && block.FileData is not null && current.FileData.AsSpan().SequenceEqual(block.FileData))
+                block.FileData = current.FileData;
+
+            var entry = context.Entry(current);
+            entry.CurrentValues.SetValues(block);
+            changed |= entry.Properties.Any(p => p.IsModified);
+        }
+
+        return changed;
+    }
+
+    private static void ApplyTags(NoteEntity existing, Note note)
+    {
+        var wanted = note.Tags.Select(t => t.Id).ToHashSet();
+        foreach (var gone in existing.NoteTags.Where(nt => !wanted.Contains(nt.TagId)).ToList())
+            existing.NoteTags.Remove(gone);
+        foreach (var tagId in wanted.Where(id => existing.NoteTags.All(nt => nt.TagId != id)))
+            existing.NoteTags.Add(new NoteTagEntity { NoteId = note.Id.Value, TagId = tagId });
     }
 
     // A plain note's blocks as JSON, an encrypted one's payload as it is. A stored note whose
